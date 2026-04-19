@@ -2,109 +2,62 @@
 
 ## System Overview
 
-```
-                    ┌─────────────────────────────────┐
-                    │         Claude Code Agent        │
-                    │   (reads CLAUDE.md + modes/*.md) │
-                    └──────────┬──────────────────────┘
-                               │
-            ┌──────────────────┼──────────────────────┐
-            │                  │                       │
-     ┌──────▼──────┐   ┌──────▼──────┐   ┌───────────▼────────┐
-     │ Single Eval  │   │ Portal Scan │   │   Batch Process    │
-     │ (auto-pipe)  │   │  (scan.md)  │   │   (batch-runner)   │
-     └──────┬──────┘   └──────┬──────┘   └───────────┬────────┘
-            │                  │                       │
-            │           ┌──────▼──────┐          ┌────▼─────┐
-            │           │ pipeline.md │          │ N workers│
-            │           │ (URL inbox) │          │ (claude -p)
-            │           └─────────────┘          └────┬─────┘
-            │                                          │
-     ┌──────▼──────────────────────────────────────────▼──────┐
-     │                    Output Pipeline                      │
-     │  ┌──────────┐  ┌────────────┐  ┌───────────────────┐  │
-     │  │ Report.md│  │  PDF (HTML  │  │ Tracker TSV       │  │
-     │  │ (A-F eval)│  │  → Puppeteer)│  │ (merge-tracker)  │  │
-     │  └──────────┘  └────────────┘  └───────────────────┘  │
-     └────────────────────────────────────────────────────────┘
-                               │
-                    ┌──────────▼──────────┐
-                    │  data/applications.md │
-                    │  (canonical tracker)  │
-                    └──────────────────────┘
-```
+Career-Ops is a local job-search pipeline coordinated by Codex plus checked-in
+mode files and utility scripts.
 
-## Evaluation Flow (Single Offer)
+Core paths:
+- Single evaluation: job URL or JD text -> evaluation -> report -> PDF -> tracker line
+- Portal scan: configured companies and search queries -> discovered URLs -> pipeline
+- Batch processing: `batch-input.tsv` -> `batch-runner.sh` -> parallel `codex exec` workers
+- Dashboard: Go TUI that reads the canonical tracker and report metadata
 
-1. **Input**: User pastes JD text or URL
-2. **Extract**: Playwright/WebFetch extracts JD from URL
-3. **Classify**: Detect archetype (1 of 6 types)
-4. **Evaluate**: 6 blocks (A-F):
-   - A: Role summary
-   - B: CV match (gaps + mitigation)
-   - C: Level strategy
-   - D: Comp research (WebSearch)
-   - E: CV personalization plan
-   - F: Interview prep (STAR stories)
-5. **Score**: Weighted average across 10 dimensions (1-5)
-6. **Report**: Save as `reports/{num}-{company}-{date}.md`
-7. **PDF**: Generate ATS-optimized CV (`generate-pdf.mjs`)
-8. **Track**: Write TSV to `batch/tracker-additions/`, auto-merged
+## Evaluation Flow
+
+1. Input arrives as raw JD text or a job URL.
+2. Playwright or WebFetch extracts the job description.
+3. The agent classifies the role archetype.
+4. The mode files drive the six evaluation blocks.
+5. `generate-pdf.mjs` renders the tailored HTML CV to PDF with Playwright.
+6. A TSV tracker row is written to `batch/tracker-additions/`.
+7. `merge-tracker.mjs` merges that row into `data/applications.md`.
 
 ## Batch Processing
 
 The batch system processes multiple offers in parallel:
 
-```
-batch-input.tsv    →  batch-runner.sh  →  N × claude -p workers
-(id, url, source)     (orchestrator)       (self-contained prompt)
-                           │
-                    batch-state.tsv
-                    (tracks progress)
+```text
+batch-input.tsv -> batch-runner.sh -> N x codex exec workers
+                   batch-state.tsv
 ```
 
-Each worker is a headless Claude instance (`claude -p`) that receives the full `batch-prompt.md` as context. Workers produce:
-- Report .md
-- PDF
-- Tracker TSV line
+Each worker receives the fully resolved `batch-prompt.md` instructions and is
+expected to produce:
+- A markdown report in `reports/`
+- A PDF in `output/`
+- A tracker TSV line in `batch/tracker-additions/`
+- A final JSON summary on stdout for the orchestrator to parse
 
-The orchestrator manages parallelism, state, retries, and resume.
+The orchestrator manages locking, retries, resumability, report numbering, and
+post-run verification.
 
 ## Data Flow
 
-```
-cv.md                    →  Evaluation context
-article-digest.md        →  Proof points for matching
-config/profile.yml       →  Candidate identity
-portals.yml              →  Scanner configuration
-templates/states.yml     →  Canonical status values
-templates/cv-template.html → PDF generation template
-```
+- `cv.md` -> canonical candidate CV
+- `article-digest.md` -> proof points and expanded evidence
+- `config/profile.yml` -> identity, target roles, compensation, narrative
+- `portals.yml` -> scanner targets and search queries
+- `templates/states.yml` -> canonical tracker states
+- `templates/cv-template.html` -> PDF template
 
-## File Naming Conventions
+## Integrity Scripts
 
-- Reports: `{###}-{company-slug}-{YYYY-MM-DD}.md` (3-digit zero-padded)
-- PDFs: `cv-candidate-{company-slug}-{YYYY-MM-DD}.pdf`
-- Tracker TSVs: `batch/tracker-additions/{id}.tsv`
+- `merge-tracker.mjs` merges staged TSV additions into the tracker
+- `verify-pipeline.mjs` checks statuses, duplicates, broken report links, and TSV health
+- `dedup-tracker.mjs` removes duplicate company-role rows
+- `normalize-statuses.mjs` maps aliases to canonical tracker states
+- `cv-sync-check.mjs` validates setup consistency
 
-## Pipeline Integrity
+## Dashboard
 
-Scripts maintain data consistency:
-
-| Script | Purpose |
-|--------|---------|
-| `merge-tracker.mjs` | Merges batch TSV additions into applications.md |
-| `verify-pipeline.mjs` | Health check: statuses, duplicates, links |
-| `dedup-tracker.mjs` | Removes duplicate entries by company+role |
-| `normalize-statuses.mjs` | Maps status aliases to canonical values |
-| `cv-sync-check.mjs` | Validates setup consistency |
-
-## Dashboard TUI
-
-The `dashboard/` directory contains a standalone Go TUI application that visualizes the pipeline:
-
-- Filter tabs: All, Evaluada, Aplicado, Entrevista, Top >=4, No Aplicar
-- Sort modes: Score, Date, Company, Status
-- Grouped/flat view
-- Lazy-loaded report previews
-- Inline status picker
+The `dashboard/` directory contains a standalone Go TUI that reads the tracker,
+computes metrics, previews reports, and supports inline status updates.

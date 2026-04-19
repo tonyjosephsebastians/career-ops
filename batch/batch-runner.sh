@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# career-ops batch runner — standalone orchestrator for claude -p workers
-# Reads batch-input.tsv, delegates each offer to a claude -p worker,
+# career-ops batch runner — standalone orchestrator for codex exec workers
+# Reads batch-input.tsv, delegates each offer to a worker process,
 # tracks state in batch-state.tsv for resumability.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,11 +27,12 @@ DRY_RUN=false
 RETRY_FAILED=false
 START_FROM=0
 MAX_RETRIES=2
+AGENT_CLI="${CAREER_OPS_AGENT_CLI:-codex}"
 
 usage() {
   cat <<'USAGE'
-career-ops batch runner — process job offers in batch via claude -p workers
-Uses your default Claude model (Claude Max subscription).
+career-ops batch runner — process job offers in batch via agent workers
+Uses `codex exec` by default. Set CAREER_OPS_AGENT_CLI=claude for the legacy worker path.
 
 Usage: batch-runner.sh [OPTIONS]
 
@@ -49,6 +50,9 @@ Files:
   batch-prompt.md      Prompt template for workers
   logs/                Per-offer logs
   tracker-additions/   Tracker lines for post-batch merge
+
+Environment:
+  CAREER_OPS_AGENT_CLI Worker CLI to use (`codex` default, `claude` legacy)
 
 Examples:
   # Dry run to see pending offers
@@ -116,10 +120,18 @@ check_prerequisites() {
     exit 1
   fi
 
-  if ! command -v claude &>/dev/null; then
-    echo "ERROR: 'claude' CLI not found in PATH."
+  if ! command -v "$AGENT_CLI" &>/dev/null; then
+    echo "ERROR: '$AGENT_CLI' CLI not found in PATH."
     exit 1
   fi
+
+  case "$AGENT_CLI" in
+    codex|claude) ;;
+    *)
+      echo "ERROR: Unsupported CAREER_OPS_AGENT_CLI '$AGENT_CLI'. Use 'codex' or 'claude'."
+      exit 1
+      ;;
+  esac
 
   mkdir -p "$LOGS_DIR" "$TRACKER_DIR" "$REPORTS_DIR"
 }
@@ -338,13 +350,25 @@ process_offer() {
     -e "s|{{ID}}|${id}|g" \
     "$PROMPT_FILE" > "$resolved_prompt"
 
-  # Launch claude -p worker (uses default model from Claude Max subscription)
+  # Launch worker with the configured agent CLI.
   local exit_code=0
-  claude -p \
-    --dangerously-skip-permissions \
-    --append-system-prompt-file "$resolved_prompt" \
-    "$prompt" \
-    > "$log_file" 2>&1 || exit_code=$?
+  case "$AGENT_CLI" in
+    codex)
+      "$AGENT_CLI" exec \
+        --color never \
+        --dangerously-bypass-approvals-and-sandbox \
+        -C "$PROJECT_DIR" \
+        - < "$resolved_prompt" \
+        > "$log_file" 2>&1 || exit_code=$?
+      ;;
+    claude)
+      "$AGENT_CLI" -p \
+        --dangerously-skip-permissions \
+        --append-system-prompt-file "$resolved_prompt" \
+        "$prompt" \
+        > "$log_file" 2>&1 || exit_code=$?
+      ;;
+  esac
 
   # Cleanup resolved prompt
   rm -f "$resolved_prompt"

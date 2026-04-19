@@ -1,11 +1,11 @@
 # Codex Setup
 
-Career-Ops supports Codex through the root `AGENTS.md` file.
+Career-Ops is documented for Codex through the root `AGENTS.md` file.
 
-If your Codex client reads project instructions automatically, `AGENTS.md`
-is enough for routing and behavior. Codex should reuse the same checked-in
-mode files, templates, tracker flow, and scripts that already power the
-Claude workflow.
+If your Codex client reads project instructions automatically, start from
+`AGENTS.md`, then load `CLAUDE.md` as the shared project playbook. Codex
+should reuse the same checked-in mode files, templates, tracker flow, and
+scripts rather than introducing a parallel automation layer.
 
 ## Prerequisites
 
@@ -43,9 +43,9 @@ npx playwright install chromium
 | Training / certification review | `modes/training.md` |
 | Project evaluation | `modes/project.md` |
 
-The key point: Codex support is additive. It should route into the existing
-Career-Ops modes and scripts rather than introducing a parallel automation
-layer.
+The key point: Codex is the default workflow. Route into the existing
+Career-Ops modes and scripts rather than creating Codex-only copies of the
+automation logic.
 
 ## Behavioral Rules
 
